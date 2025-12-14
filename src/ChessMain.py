@@ -3,6 +3,7 @@ environ['PYGAME_HIDE_SUPPORT_PROMPT'] = '1'
 import pygame as p
 import ChessEngine, ChessAI
 from multiprocessing import Process, Queue
+import time
 
 BOARD_WIDTH = BOARD_HEIGHT = 512
 MOVE_LOG_PANEL_WIDTH = 250
@@ -13,11 +14,72 @@ MAX_FPS = 16
 IMAGES = {}
 
 def loadImages():
-    # Normal board
     pieces = ["wR", "wN", "wB", "wQ", "wK", "wP", "bR", "bN", "bB", "bQ", "bK", "bP"]
     theme = "neo/"
     for piece in pieces:
         IMAGES[piece] = p.transform.scale(p.image.load("images/"+theme+piece+".png"), (SQ_SIZE, SQ_SIZE))
+
+def drawDifficultyMenu(screen):
+    """Draw the difficulty selection menu"""
+    screen.fill(p.Color(40, 40, 40))
+    
+    # Title
+    titleFont = p.font.SysFont("Arial", 48, True, False)
+    titleText = titleFont.render("Chess Game", True, p.Color('white'))
+    titleRect = titleText.get_rect(center=(BOARD_WIDTH//2 + MOVE_LOG_PANEL_WIDTH//2, 100))
+    screen.blit(titleText, titleRect)
+    
+    # Subtitle
+    subtitleFont = p.font.SysFont("Arial", 24, False, False)
+    subtitleText = subtitleFont.render("Select Difficulty", True, p.Color(200, 200, 200))
+    subtitleRect = subtitleText.get_rect(center=(BOARD_WIDTH//2 + MOVE_LOG_PANEL_WIDTH//2, 150))
+    screen.blit(subtitleText, subtitleRect)
+    
+    # Difficulty buttons
+    buttonFont = p.font.SysFont("Arial", 28, True, False)
+    buttonWidth = 300
+    buttonHeight = 70
+    buttonX = (BOARD_WIDTH + MOVE_LOG_PANEL_WIDTH - buttonWidth) // 2
+    
+    difficulties = [
+        {"name": "Easy (Beginner)", "depth": 2, "y": 220, "color": (76, 175, 80)},
+        {"name": "Medium (Intermediate)", "depth": 3, "y": 310, "color": (255, 193, 7)},
+        {"name": "Hard (Advanced)", "depth": 4, "y": 400, "color": (244, 67, 54)}
+    ]
+    
+    buttons = []
+    for diff in difficulties:
+        buttonRect = p.Rect(buttonX, diff["y"], buttonWidth, buttonHeight)
+        buttons.append((buttonRect, diff["depth"]))
+        
+        # Button shadow
+        shadowRect = p.Rect(buttonX + 4, diff["y"] + 4, buttonWidth, buttonHeight)
+        p.draw.rect(screen, p.Color(20, 20, 20), shadowRect, border_radius=10)
+        
+        # Button background
+        p.draw.rect(screen, p.Color(diff["color"]), buttonRect, border_radius=10)
+        
+        # Button border
+        p.draw.rect(screen, p.Color(255, 255, 255), buttonRect, 3, border_radius=10)
+        
+        # Button text
+        text = buttonFont.render(diff["name"], True, p.Color('white'))
+        textRect = text.get_rect(center=buttonRect.center)
+        screen.blit(text, textRect)
+        
+        # Depth info
+        infoFont = p.font.SysFont("Arial", 16, False, False)
+        infoText = infoFont.render(f"AI Depth: {diff['depth']}", True, p.Color(200, 200, 200))
+        infoRect = infoText.get_rect(center=(buttonRect.centerx, buttonRect.bottom + 20))
+        screen.blit(infoText, infoRect)
+    
+    # Instructions
+    instructFont = p.font.SysFont("Arial", 16, False, False)
+    instructText = instructFont.render("Press 'Z' to undo move | Press 'R' to restart game", True, p.Color(150, 150, 150))
+    instructRect = instructText.get_rect(center=(BOARD_WIDTH//2 + MOVE_LOG_PANEL_WIDTH//2, 520))
+    screen.blit(instructText, instructRect)
+    
+    return buttons
 
 def main():
     p.init()
@@ -25,16 +87,41 @@ def main():
     p.display.set_icon(p.image.load('images/neo/bQ.png'))
     screen = p.display.set_mode((BOARD_WIDTH + MOVE_LOG_PANEL_WIDTH, BOARD_HEIGHT), p.SRCALPHA)
     clock = p.time.Clock()
+    
+    loadImages()
+    
+    # Difficulty selection phase
+    selectingDifficulty = True
+    aiDepth = 3  # Default
+    
+    while selectingDifficulty:
+        buttons = drawDifficultyMenu(screen)
+        
+        for e in p.event.get():
+            if e.type == p.QUIT:
+                return
+            
+            elif e.type == p.MOUSEBUTTONDOWN:
+                mousePos = p.mouse.get_pos()
+                for buttonRect, depth in buttons:
+                    if buttonRect.collidepoint(mousePos):
+                        aiDepth = depth
+                        ChessAI.DEPTH = aiDepth
+                        selectingDifficulty = False
+                        break
+        
+        p.display.flip()
+        clock.tick(MAX_FPS)
+    
+    # Game phase
     screen.fill(p.Color("white"))
     gs = ChessEngine.GameState()
-
     moveLogFont = p.font.SysFont("Arial", 14, False, False)
     
     validMoves = gs.getValidMoves()
     moveMade = False
 
-    loadImages()
-    running=True
+    running = True
     sqSelected = ()
     playerClicks = []
 
@@ -45,9 +132,11 @@ def main():
     AIThinking = False
     moveFinderProcess = None
     moveUndone = False
+    startTime = None
 
     while running:
-        humanTurn = (gs.whiteToMove and playerOne) or (not gs.whiteToMove and playerTwo)# Check if the user has clicked the close button (QUIT event)
+        humanTurn = (gs.whiteToMove and playerOne) or (not gs.whiteToMove and playerTwo)
+        
         for e in p.event.get():
             if e.type == p.QUIT:
                 running = False
@@ -74,8 +163,6 @@ def main():
                                 playerClicks = []
                         if not moveMade:
                             playerClicks = [sqSelected]
-                        whoIsPlaying = "P2" if gs.whiteToMove else "P1"
-                        print(whoIsPlaying, "move: ", move.getChessNotation(gs.moveLog))
 
             elif e.type == p.KEYDOWN:
                 if e.key == p.K_z:
@@ -102,18 +189,34 @@ def main():
         if not gameOver and not humanTurn and not moveUndone:
             if not AIThinking:
                 AIThinking = True
-                print("Thinking...")
+                startTime = time.time()
+                print(f"\n{'='*50}")
+                print(f"AI thinking... (Depth: {aiDepth})")
 
                 returnQueue = Queue()
                 moveFinderProcess = Process(target=ChessAI.findBestMove, args=(gs, validMoves, returnQueue))
                 moveFinderProcess.start()
 
             if not moveFinderProcess.is_alive():
-                print("Done thinking!")
-                AIMove = returnQueue.get()
-                if AIMove is None:
+                endTime = time.time()
+                thinkTime = endTime - startTime
+                result = returnQueue.get()
+                
+                if result is None or (isinstance(result, tuple) and result[0] is None):
                     AIMove = ChessAI.findRandomMove(validMoves)
-                print("AI move: ", AIMove)
+                    statesEvaluated = 0
+                elif isinstance(result, tuple):
+                    AIMove, statesEvaluated = result
+                else:
+                    AIMove = result
+                    statesEvaluated = 0
+                
+                print(f"Done thinking!")
+                print(f"Time taken: {thinkTime:.2f}s")
+                print(f"AI move: {AIMove}")
+                print(f"States evaluated: {statesEvaluated}")
+                print(f"{'='*50}\n")
+                
                 gs.makeMove(AIMove)
                 moveMade = True
                 AIThinking = False
@@ -127,7 +230,7 @@ def main():
 
         if gs.checkMate or gs.draw or gs.staleMate:
             gameOver = True
-            text = 'Stale mate!!!' if gs.staleMate else 'Draw!!!' if gs.draw else 'Black wins by checkmate' if gs.whiteToMove else 'White wins by checkmate'
+            text = 'Stalemate!' if gs.staleMate else 'Draw!' if gs.draw else 'Black wins by checkmate' if gs.whiteToMove else 'White wins by checkmate'
             drawEndGameText(screen, text)
 
         clock.tick(MAX_FPS)
@@ -164,20 +267,18 @@ def highlightSquares(screen, gs, validMoves, sqSelected):
     if sqSelected != ():
         r, c = sqSelected
         if gs.board[r][c][0] == ('w' if gs.whiteToMove else 'b'):
-            # highlight selected square
             s = p.Surface((SQ_SIZE, SQ_SIZE))
-            s.set_alpha(100) # Transperent value 0 -> 255
+            s.set_alpha(100)
             s.fill(p.Color('yellow'))
             screen.blit(s, (c*SQ_SIZE, r*SQ_SIZE))
-            # # highlight moves from that square
-            # s.fill(p.Color('yellow'))
+            
             for move in validMoves:
                 if move.startRow == r and move.startCol == c:
                     drawDot(screen, (move.endCol*SQ_SIZE + SQ_SIZE//2, move.endRow*SQ_SIZE + SQ_SIZE//2), 10)
 
 def drawDot(screen, center, alpha):
-    inner_radius = 5  # Radius for the inner circle
-    outer_radius = 10  # Radius for the outer circle
+    inner_radius = 5
+    outer_radius = 10
     inner_color = (20, 20, 20, alpha)
     outer_color = (60, 60, 60, alpha)
 
@@ -192,13 +293,12 @@ def drawPieces(screen, board):
                 screen.blit(IMAGES[piece], p.Rect(c*SQ_SIZE, r*SQ_SIZE, SQ_SIZE, SQ_SIZE))
 
 def drawMoveLog(screen, gs, font):
-    moveLogRect= p.Rect(BOARD_WIDTH, 0, MOVE_LOG_PANEL_WIDTH, MOVE_LOG_PANEL_HEIGHT)
+    moveLogRect = p.Rect(BOARD_WIDTH, 0, MOVE_LOG_PANEL_WIDTH, MOVE_LOG_PANEL_HEIGHT)
     p.draw.rect(screen, p.Color(50, 50, 50), moveLogRect)
     moveLog = gs.moveLog
     moveTexts = []
     for i in range(0, len(moveLog), 2):
         moveString = str(i//2 + 1) + ". " + str(moveLog[i]) + "   "
-        # Make sure black make a move
         if i+1 < len(moveLog):
             moveString += str(moveLog[i+1]) + "     "
         moveTexts.append(moveString)
